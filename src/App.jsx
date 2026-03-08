@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 
 // ── Constants ──────────────────────────────────────────────────────────────
 const ZONES = [
@@ -18,11 +18,127 @@ const RANKS = [
 
 const API_KEY = import.meta.env.VITE_ANTHROPIC_API_KEY;
 
+// ── Chiptune Music Engine ──────────────────────────────────────────────────
+// Donkey Kong Country inspired melody using Web Audio API
+function useChiptune() {
+  const ctxRef    = useRef(null);
+  const nodesRef  = useRef([]);
+  const playingRef = useRef(false);
+  const schedRef  = useRef(null);
+
+  // Notes: frequency in Hz
+  const NOTE = {
+    C4:261.63, D4:293.66, E4:329.63, F4:349.23, G4:392.00,
+    A4:440.00, B4:493.88, C5:523.25, D5:587.33, E5:659.25,
+    F5:698.46, G5:783.99, A5:880.00,
+    C3:130.81, G3:196.00, A3:220.00, E3:164.81,
+    REST:0,
+  };
+
+  // Fun bouncy melody loop (DK-inspired)
+  const MELODY = [
+    [NOTE.C5,0.15],[NOTE.E5,0.15],[NOTE.G5,0.15],[NOTE.E5,0.15],
+    [NOTE.C5,0.15],[NOTE.G4,0.15],[NOTE.A4,0.15],[NOTE.REST,0.15],
+    [NOTE.D5,0.15],[NOTE.F5,0.15],[NOTE.A5,0.15],[NOTE.F5,0.15],
+    [NOTE.D5,0.15],[NOTE.A4,0.15],[NOTE.B4,0.15],[NOTE.REST,0.15],
+    [NOTE.E5,0.15],[NOTE.G5,0.15],[NOTE.C5,0.15],[NOTE.G4,0.15],
+    [NOTE.A4,0.15],[NOTE.C5,0.15],[NOTE.E5,0.15],[NOTE.REST,0.15],
+    [NOTE.G4,0.15],[NOTE.B4,0.15],[NOTE.D5,0.15],[NOTE.B4,0.15],
+    [NOTE.G4,0.15],[NOTE.E4,0.15],[NOTE.F4,0.15],[NOTE.REST,0.3],
+  ];
+
+  const BASS = [
+    [NOTE.C3,0.3],[NOTE.G3,0.3],[NOTE.C3,0.3],[NOTE.G3,0.3],
+    [NOTE.A3,0.3],[NOTE.E3,0.3],[NOTE.A3,0.3],[NOTE.E3,0.3],
+    [NOTE.C3,0.3],[NOTE.G3,0.3],[NOTE.E3,0.3],[NOTE.G3,0.3],
+    [NOTE.G3,0.3],[NOTE.D4,0.3],[NOTE.G3,0.3],[NOTE.REST,0.6],
+  ];
+
+  const playNote = (ctx, freq, startTime, duration, type = "square", volume = 0.08) => {
+    if (freq === 0) return;
+    const osc  = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.type      = type;
+    osc.frequency.setValueAtTime(freq, startTime);
+    gain.gain.setValueAtTime(0, startTime);
+    gain.gain.linearRampToValueAtTime(volume, startTime + 0.01);
+    gain.gain.setValueAtTime(volume, startTime + duration * 0.7);
+    gain.gain.linearRampToValueAtTime(0, startTime + duration);
+    osc.start(startTime);
+    osc.stop(startTime + duration);
+  };
+
+  const scheduleLoop = useCallback((ctx, startTime) => {
+    let t = startTime;
+    MELODY.forEach(([freq, dur]) => {
+      playNote(ctx, freq, t, dur, "square", 0.07);
+      t += dur;
+    });
+    let bt = startTime;
+    BASS.forEach(([freq, dur]) => {
+      playNote(ctx, freq, bt, dur, "triangle", 0.05);
+      bt += dur;
+    });
+    return t; // total loop duration
+  }, []);
+
+  const start = useCallback(() => {
+    if (playingRef.current) return;
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    ctxRef.current = ctx;
+    playingRef.current = true;
+
+    let nextStart = ctx.currentTime;
+    const loop = () => {
+      if (!playingRef.current) return;
+      const loopEnd = scheduleLoop(ctx, nextStart);
+      nextStart = loopEnd;
+      // schedule next loop slightly early
+      schedRef.current = setTimeout(loop, (loopEnd - ctx.currentTime - 0.5) * 1000);
+    };
+    loop();
+  }, [scheduleLoop]);
+
+  const stop = useCallback(() => {
+    playingRef.current = false;
+    clearTimeout(schedRef.current);
+    if (ctxRef.current) {
+      ctxRef.current.close();
+      ctxRef.current = null;
+    }
+  }, []);
+
+  const playCelebration = useCallback(() => {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    // Victory fanfare
+    const fanfare = [
+      [523.25, 0, 0.12], [659.25, 0.12, 0.12], [783.99, 0.24, 0.12],
+      [1046.5, 0.36, 0.3], [783.99, 0.66, 0.1], [1046.5, 0.76, 0.4],
+    ];
+    fanfare.forEach(([freq, delay, dur]) => {
+      const osc  = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.connect(gain); gain.connect(ctx.destination);
+      osc.type = "square";
+      osc.frequency.setValueAtTime(freq, ctx.currentTime + delay);
+      gain.gain.setValueAtTime(0, ctx.currentTime + delay);
+      gain.gain.linearRampToValueAtTime(0.1, ctx.currentTime + delay + 0.02);
+      gain.gain.linearRampToValueAtTime(0, ctx.currentTime + delay + dur);
+      osc.start(ctx.currentTime + delay);
+      osc.stop(ctx.currentTime + delay + dur + 0.05);
+    });
+    setTimeout(() => ctx.close(), 1500);
+  }, []);
+
+  return { start, stop, playCelebration };
+}
+
 // ── Helpers ────────────────────────────────────────────────────────────────
 function getRank(xp) {
   return [...RANKS].reverse().find((r) => xp >= r.threshold) || RANKS[0];
 }
-
 function toBase64(dataUrl) { return dataUrl.split(",")[1]; }
 function toMime(dataUrl)   { return dataUrl.split(";")[0].split(":")[1]; }
 
@@ -64,25 +180,122 @@ Respond ONLY with valid JSON - no markdown, no explanation, just the JSON object
   return JSON.parse(text.replace(/```json|```/g, "").trim());
 }
 
-// ── Confetti ───────────────────────────────────────────────────────────────
+// ── Epic Confetti ──────────────────────────────────────────────────────────
 function Confetti({ active }) {
-  if (!active) return null;
-  const colors = ["#FF6B6B","#4ECDC4","#FFE66D","#A8E6CF","#FF8B94","#784BA0","#2BC0B4"];
+  const canvasRef = useRef(null);
+  const animRef   = useRef(null);
+  const particlesRef = useRef([]);
+
+  useEffect(() => {
+    if (!active) {
+      cancelAnimationFrame(animRef.current);
+      return;
+    }
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    canvas.width  = window.innerWidth;
+    canvas.height = window.innerHeight;
+
+    const colors = ["#FF6B6B","#4ECDC4","#FFE66D","#A8E6CF","#FF8B94",
+                    "#784BA0","#2BC0B4","#FF9F43","#EE5A24","#0652DD","#fff"];
+    const shapes = ["circle","rect","star","triangle"];
+
+    // Burst from center + sides
+    particlesRef.current = Array.from({ length: 180 }, (_, i) => {
+      const burst = i < 60; // first 60 burst from center
+      return {
+        x: burst ? canvas.width / 2 : Math.random() * canvas.width,
+        y: burst ? canvas.height / 2 : -20,
+        vx: burst ? (Math.random() - 0.5) * 18 : (Math.random() - 0.5) * 4,
+        vy: burst ? (Math.random() - 0.5) * 18 : Math.random() * 6 + 2,
+        size: 6 + Math.random() * 12,
+        color: colors[Math.floor(Math.random() * colors.length)],
+        shape: shapes[Math.floor(Math.random() * shapes.length)],
+        rotation: Math.random() * Math.PI * 2,
+        rotSpeed: (Math.random() - 0.5) * 0.3,
+        gravity: 0.25,
+        opacity: 1,
+        delay: burst ? 0 : Math.random() * 60,
+        tick: 0,
+      };
+    });
+
+    const drawStar = (ctx, x, y, r) => {
+      ctx.beginPath();
+      for (let i = 0; i < 5; i++) {
+        const angle = (i * 4 * Math.PI) / 5 - Math.PI / 2;
+        const fn = i === 0 ? "moveTo" : "lineTo";
+        ctx[fn](x + r * Math.cos(angle), y + r * Math.sin(angle));
+      }
+      ctx.closePath();
+    };
+
+    const drawTriangle = (ctx, x, y, r) => {
+      ctx.beginPath();
+      ctx.moveTo(x, y - r);
+      ctx.lineTo(x + r, y + r);
+      ctx.lineTo(x - r, y + r);
+      ctx.closePath();
+    };
+
+    const animate = () => {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      let alive = 0;
+
+      particlesRef.current.forEach((p) => {
+        p.tick++;
+        if (p.tick < p.delay) return;
+        alive++;
+        p.vy   += p.gravity;
+        p.vx   *= 0.99;
+        p.x    += p.vx;
+        p.y    += p.vy;
+        p.rotation += p.rotSpeed;
+        if (p.y > canvas.height + 20) p.opacity = 0;
+        else p.opacity = Math.max(0, p.opacity - 0.004);
+
+        ctx.save();
+        ctx.globalAlpha = p.opacity;
+        ctx.fillStyle   = p.color;
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rotation);
+
+        if (p.shape === "circle") {
+          ctx.beginPath();
+          ctx.arc(0, 0, p.size / 2, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (p.shape === "rect") {
+          ctx.fillRect(-p.size / 2, -p.size / 4, p.size, p.size / 2);
+        } else if (p.shape === "star") {
+          drawStar(ctx, 0, 0, p.size / 2);
+          ctx.fill();
+        } else {
+          drawTriangle(ctx, 0, 0, p.size / 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      });
+
+      if (alive > 0) {
+        animRef.current = requestAnimationFrame(animate);
+      } else {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+      }
+    };
+
+    animRef.current = requestAnimationFrame(animate);
+    return () => cancelAnimationFrame(animRef.current);
+  }, [active]);
+
   return (
-    <div style={{ position:"fixed", inset:0, pointerEvents:"none", zIndex:9999, overflow:"hidden" }}>
-      {Array.from({ length: 80 }).map((_, i) => (
-        <div key={i} style={{
-          position: "absolute",
-          left: `${Math.random() * 100}%`,
-          top: "-20px",
-          width: 8 + Math.random() * 12,
-          height: 8 + Math.random() * 12,
-          background: colors[i % colors.length],
-          borderRadius: Math.random() > 0.5 ? "50%" : "2px",
-          animation: `cmr-fall ${2 + Math.random() * 1.5}s ${Math.random() * 0.8}s ease-in forwards`,
-        }} />
-      ))}
-    </div>
+    <canvas
+      ref={canvasRef}
+      style={{
+        position: "fixed", inset: 0, pointerEvents: "none",
+        zIndex: 9999, width: "100%", height: "100%",
+      }}
+    />
   );
 }
 
@@ -104,7 +317,6 @@ function VirtualRoom({ cleanliness }) {
         : "linear-gradient(180deg,#fff8e1 0%,#ffecb3 55%,#ffe082 100%)",
       border: `3px solid ${clean ? "#66bb6a" : messy ? "#ef5350" : "#ffa726"}`,
     }}>
-      {/* Window */}
       <div style={{
         position:"absolute", top:12, right:18, width:56, height:46,
         background: clean ? "linear-gradient(135deg,#bbdefb,#90caf9)" : "linear-gradient(135deg,#b0bec5,#90a4ae)",
@@ -112,8 +324,6 @@ function VirtualRoom({ cleanliness }) {
         display:"flex", alignItems:"center", justifyContent:"center", fontSize:22,
         transition:"all 1s ease",
       }}>{clean ? "☀️" : messy ? "🌧️" : "⛅"}</div>
-
-      {/* Bed */}
       <div style={{
         position:"absolute", bottom:38, left:14, width:88, height:52,
         background: clean ? "#ef9a9a" : "#ffcdd2",
@@ -121,8 +331,6 @@ function VirtualRoom({ cleanliness }) {
         display:"flex", alignItems:"center", justifyContent:"center", fontSize:26,
         transition:"all 1s ease",
       }}>{clean ? "🛏️" : "😴"}</div>
-
-      {/* Desk */}
       <div style={{
         position:"absolute", bottom:38, right:14, width:78, height:52,
         background: clean ? "#a5d6a7" : "#c8e6c9",
@@ -130,8 +338,6 @@ function VirtualRoom({ cleanliness }) {
         display:"flex", alignItems:"center", justifyContent:"center", fontSize:22,
         transition:"all 1s ease",
       }}>{clean ? "💻" : "📚"}</div>
-
-      {/* Floor items */}
       {Array.from({ length: numItems }).map((_, i) => (
         <div key={i} style={{
           position:"absolute",
@@ -143,8 +349,6 @@ function VirtualRoom({ cleanliness }) {
           animation: `cmr-wobble ${1 + i * 0.2}s infinite alternate`,
         }}>{floorItems[i]}</div>
       ))}
-
-      {/* Floor */}
       <div style={{
         position:"absolute", bottom:0, left:0, right:0, height:34,
         background: clean
@@ -155,8 +359,6 @@ function VirtualRoom({ cleanliness }) {
         borderTop: `2px solid ${clean ? "#66bb6a" : messy ? "#e53935" : "#ffa000"}`,
         transition:"all 1.5s ease",
       }} />
-
-      {/* Score badge */}
       <div style={{
         position:"absolute", top:10, left:12,
         background:"rgba(0,0,0,0.6)", borderRadius:20, padding:"4px 12px",
@@ -226,23 +428,31 @@ function CameraBtn({ label, color, onCapture, preview }) {
 // ── Result Popup ───────────────────────────────────────────────────────────
 function ResultPopup({ result, zone, before, after, onNext }) {
   const scoreColor = result.score >= 70 ? "#4ECDC4" : result.score >= 40 ? "#FFE66D" : "#FF6B6B";
+  const isWin = result.score >= 50;
   return (
     <div style={{
       position:"fixed", inset:0, background:"rgba(0,0,0,0.85)",
       display:"flex", alignItems:"center", justifyContent:"center",
       zIndex:500, padding:16,
+      animation: isWin ? "cmr-shake 0.5s ease" : "none",
     }}>
       <div style={{
         background:"linear-gradient(135deg,#1a1a2e,#16213e)",
         border:`3px solid ${scoreColor}`,
         borderRadius:28, padding:"28px 24px", width:"100%", maxWidth:380,
-        boxShadow:`0 0 60px ${scoreColor}55`,
+        boxShadow:`0 0 60px ${scoreColor}55, 0 0 120px ${scoreColor}22`,
         animation:"cmr-popIn 0.5s cubic-bezier(.34,1.56,.64,1)",
       }}>
         <div style={{ textAlign:"center", marginBottom:20 }}>
+          {isWin && (
+            <div style={{ fontSize:48, animation:"cmr-bounce 0.5s infinite alternate", marginBottom:4 }}>
+              🎉
+            </div>
+          )}
           <div style={{
             fontFamily:"'Fredoka One',cursive", fontSize:72, color:scoreColor, lineHeight:1,
             textShadow:`0 0 30px ${scoreColor}88`,
+            animation: isWin ? "cmr-glow 1s infinite" : "none",
           }}>{result.score}%</div>
           <div style={{ fontFamily:"'Fredoka One',cursive", fontSize:20, color:"#fff", margin:"8px 0 4px" }}>
             {result.score >= 70 ? "SQUEAKY CLEAN! 🏆" : result.score >= 40 ? "GETTING THERE! 💪" : "NEEDS MORE LOVE 🧹"}
@@ -250,7 +460,6 @@ function ResultPopup({ result, zone, before, after, onNext }) {
           <div style={{ color:"#aaa", fontSize:14, fontStyle:"italic" }}>"{result.feedback}"</div>
         </div>
 
-        {/* Stats row */}
         <div style={{ display:"flex", gap:10, marginBottom:18 }}>
           {[
             { label:"Cleanliness", value:`${result.score}%`,       color:"#4ECDC4" },
@@ -267,7 +476,6 @@ function ResultPopup({ result, zone, before, after, onNext }) {
           ))}
         </div>
 
-        {/* Before / After */}
         <div style={{ display:"flex", gap:10, marginBottom:20, alignItems:"center" }}>
           <div style={{ flex:1 }}>
             <div style={{ fontSize:10, color:"#555", textAlign:"center", marginBottom:4 }}>BEFORE</div>
@@ -285,16 +493,34 @@ function ResultPopup({ result, zone, before, after, onNext }) {
           border:"none", borderRadius:14, padding:16,
           fontFamily:"'Fredoka One',cursive", fontSize:18, color:"#fff", cursor:"pointer",
           boxShadow:`0 6px 24px ${scoreColor}55`,
+          animation: isWin ? "cmr-bounce 1s infinite" : "none",
         }}>🚀 Clean Another Zone!</button>
       </div>
     </div>
   );
 }
 
+// ── Music Toggle Button ────────────────────────────────────────────────────
+function MusicBtn({ playing, onToggle }) {
+  return (
+    <button onClick={onToggle} style={{
+      background: playing ? "linear-gradient(135deg,#4ECDC4,#2BC0B4)" : "#1a1a2e",
+      border: playing ? "none" : "1px solid #333",
+      borderRadius: 12, padding: "6px 12px",
+      fontFamily: "'Fredoka One',cursive", fontSize: 13,
+      color: playing ? "#fff" : "#555",
+      cursor: "pointer", transition: "all 0.3s",
+      display: "flex", alignItems: "center", gap: 4,
+    }}>
+      {playing ? "🎵 Music ON" : "🔇 Music OFF"}
+    </button>
+  );
+}
+
 // ── Main App ───────────────────────────────────────────────────────────────
 export default function App() {
   const [activeZone,   setActiveZone]   = useState(ZONES[0]);
-  const [phase,        setPhase]        = useState("idle");  // idle|before|cleaning|after|analyzing|result
+  const [phase,        setPhase]        = useState("idle");
   const [beforePhoto,  setBeforePhoto]  = useState(null);
   const [afterPhoto,   setAfterPhoto]   = useState(null);
   const [result,       setResult]       = useState(null);
@@ -304,8 +530,16 @@ export default function App() {
   const [confetti,     setConfetti]     = useState(false);
   const [doneZones,    setDoneZones]    = useState([]);
   const [error,        setError]        = useState(null);
+  const [musicOn,      setMusicOn]      = useState(false);
+  const [shaking,      setShaking]      = useState(false);
 
+  const { start: startMusic, stop: stopMusic, playCelebration } = useChiptune();
   const rank = getRank(xp);
+
+  const toggleMusic = () => {
+    if (musicOn) { stopMusic(); setMusicOn(false); }
+    else         { startMusic(); setMusicOn(true); }
+  };
 
   const resetZone = () => {
     setPhase("idle"); setBeforePhoto(null); setAfterPhoto(null);
@@ -324,9 +558,15 @@ export default function App() {
       setXp((x) => x + (r.improvement || 50));
       if (!doneZones.includes(activeZone.id)) setDoneZones((d) => [...d, activeZone.id]);
       setPhase("result");
-      if ((r.score || 0) >= 50) { setConfetti(true); setTimeout(() => setConfetti(false), 4000); }
+      if ((r.score || 0) >= 50) {
+        playCelebration();
+        setConfetti(true);
+        setShaking(true);
+        setTimeout(() => setShaking(false), 600);
+        setTimeout(() => setConfetti(false), 5000);
+      }
     } catch (e) {
-      setError("Couldn't reach AI. Check your API key in .env");
+      setError("Couldn't reach AI. Check your API key.");
       setPhase("after");
     }
   };
@@ -338,25 +578,33 @@ export default function App() {
       minHeight:"100dvh",
       background:"linear-gradient(160deg,#0d0d1a 0%,#1a1a2e 50%,#0d0d1a 100%)",
       fontFamily:"'Nunito',sans-serif", color:"#fff", paddingBottom:40,
+      animation: shaking ? "cmr-shake 0.5s ease" : "none",
     }}>
-      {/* Google Fonts */}
       <link href="https://fonts.googleapis.com/css2?family=Fredoka+One&family=Nunito:wght@400;600;800&display=swap" rel="stylesheet" />
 
-      {/* Global keyframes */}
       <style>{`
         @keyframes cmr-shimmer { 0%{background-position:0% 50%} 100%{background-position:200% 50%} }
-        @keyframes cmr-glow    { 0%,100%{text-shadow:0 0 20px #FFE66D88} 50%{text-shadow:0 0 40px #FFE66Dcc} }
+        @keyframes cmr-glow    { 0%,100%{text-shadow:0 0 20px #FFE66D88} 50%{text-shadow:0 0 50px #FFE66Dff,0 0 80px #FF6B6B88} }
         @keyframes cmr-spin    { from{transform:rotate(0deg)} to{transform:rotate(360deg)} }
         @keyframes cmr-popIn   { from{transform:scale(0.6);opacity:0} to{transform:scale(1);opacity:1} }
         @keyframes cmr-pulse   { 0%,100%{opacity:1} 50%{opacity:0.5} }
-        @keyframes cmr-fall    { 0%{transform:translateY(0)rotate(0deg);opacity:1} 100%{transform:translateY(110vh)rotate(720deg);opacity:0} }
         @keyframes cmr-wobble  { from{transform:rotate(-8deg)translateY(0)} to{transform:rotate(8deg)translateY(-4px)} }
-        @keyframes cmr-bounce  { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-8px)} }
+        @keyframes cmr-bounce  { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-10px)} }
+        @keyframes cmr-shake   {
+          0%,100%{transform:translateX(0)}
+          10%,50%,90%{transform:translateX(-6px)}
+          30%,70%{transform:translateX(6px)}
+        }
+        @keyframes cmr-star    {
+          0%{transform:scale(0) rotate(0deg);opacity:1}
+          100%{transform:scale(2) rotate(180deg);opacity:0}
+        }
         * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
         body { margin:0; overscroll-behavior:none; }
       `}</style>
 
       <Confetti active={confetti} />
+
       {phase === "result" && result && (
         <ResultPopup
           result={result} zone={activeZone}
@@ -382,13 +630,15 @@ export default function App() {
               }}>CleanMyRoom.ai</div>
               <div style={{ fontSize:11, color:"#444", marginTop:1 }}>AI-powered room quests ✨</div>
             </div>
-            <div style={{ textAlign:"right" }}>
-              <div style={{ fontSize:10, color:"#555" }}>🔥 Streak</div>
-              <div style={{ fontFamily:"'Fredoka One',cursive", fontSize:26, color:"#FF6B6B", lineHeight:1 }}>{streak}</div>
+            <div style={{ display:"flex", flexDirection:"column", alignItems:"flex-end", gap:6 }}>
+              <div style={{ textAlign:"right" }}>
+                <div style={{ fontSize:10, color:"#555" }}>🔥 Streak</div>
+                <div style={{ fontFamily:"'Fredoka One',cursive", fontSize:26, color:"#FF6B6B", lineHeight:1 }}>{streak}</div>
+              </div>
+              <MusicBtn playing={musicOn} onToggle={toggleMusic} />
             </div>
           </div>
 
-          {/* XP row */}
           <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:6 }}>
             <div style={{ fontFamily:"'Fredoka One',cursive", fontSize:15, color:rank.color, animation:"cmr-glow 2s infinite" }}>
               {rank.emoji} {rank.label}
@@ -404,7 +654,7 @@ export default function App() {
         {/* Zone tabs */}
         <div style={{ display:"flex", gap:8, marginBottom:16, overflowX:"auto", paddingBottom:4 }}>
           {ZONES.map((z) => {
-            const done = doneZones.includes(z.id);
+            const done   = doneZones.includes(z.id);
             const active = activeZone.id === z.id;
             return (
               <button key={z.id} onClick={() => selectZone(z)} style={{
@@ -446,7 +696,7 @@ export default function App() {
             background:"linear-gradient(135deg,#FFE66D22,#FF6B6B22)",
             border:"2px solid #FFE66D", borderRadius:24,
           }}>
-            <div style={{ fontSize:72, marginBottom:12 }}>🏆</div>
+            <div style={{ fontSize:72, marginBottom:12, animation:"cmr-bounce 1s infinite" }}>🏆</div>
             <div style={{ fontFamily:"'Fredoka One',cursive", fontSize:32, color:"#FFE66D", animation:"cmr-glow 2s infinite" }}>
               ROOM CLEARED!
             </div>
